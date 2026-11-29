@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import type { User } from "@supabase/supabase-js";
+import { Capacitor } from "@capacitor/core";
 import { supabase } from "../lib/supabase";
 import {
   cleanNearOrExpiredLocalNotifications,
@@ -143,11 +144,29 @@ function isUserXL(profile: UserProfile | null, now = new Date()) {
 }
 
 function getXLMonthlyPrice(date = new Date()) {
-  return localDateKey(date) <= "2026-12-31" ? 44 : 66;
+  const native = typeof window !== "undefined" && Capacitor.isNativePlatform();
+  return localDateKey(date) < "2027-01-01"
+    ? native ? 44 : 39
+    : native ? 66 : 59;
 }
 
 function getXLAnnualPrice(date = new Date()) {
-  return localDateKey(date) <= "2026-12-31" ? 499 : 699;
+  const native = typeof window !== "undefined" && Capacitor.isNativePlatform();
+  return localDateKey(date) < "2027-01-01"
+    ? native ? 499 : 449
+    : native ? 699 : 599;
+}
+
+function getXLMonthlyNormalPrice() {
+  return typeof window !== "undefined" && Capacitor.isNativePlatform() ? 66 : 59;
+}
+
+function getXLAnnualNormalPrice() {
+  return typeof window !== "undefined" && Capacitor.isNativePlatform() ? 699 : 599;
+}
+
+function isXLDiscountActive(date = new Date()) {
+  return localDateKey(date) < "2027-01-01";
 }
 
 function getTrialExpiresAt(createdAt: string) {
@@ -924,6 +943,7 @@ export default function Home() {
   const [editAmount, setEditAmount] = useState("");
   const [editNote, setEditNote] = useState("");
   const [editDate, setEditDate] = useState(todayInputValue());
+  const [editPaidAmount, setEditPaidAmount] = useState("");
 
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("category");
   const [analysisReferenceDate] = useState(() => todayInputValue());
@@ -938,6 +958,11 @@ export default function Home() {
   const isPlanRestricted = profile !== null && !isXL;
   const currentXLPrice = getXLMonthlyPrice(new Date(planClock));
   const currentXLAnnualPrice = getXLAnnualPrice(new Date(planClock));
+  const nativeXLPlatform =
+    typeof window !== "undefined" && Capacitor.isNativePlatform();
+  const xlDiscountActive = isXLDiscountActive(new Date(planClock));
+  const xlMonthlyNormalPrice = getXLMonthlyNormalPrice();
+  const xlAnnualNormalPrice = getXLAnnualNormalPrice();
   const trialExpiryTimestamp = profile?.planExpiresAt
     ? new Date(profile.planExpiresAt).getTime()
     : Number.NaN;
@@ -3823,6 +3848,11 @@ export default function Home() {
     } else {
       setEditAmount(String(transaction.amount));
     }
+    setEditPaidAmount(
+      transaction.type === "expense" && !transaction.isConfirmed
+        ? String(getPartialPaymentState(transaction).paidAmount)
+        : "0",
+    );
     setEditNote(transaction.note);
     setEditDate(transaction.date);
   }
@@ -3847,10 +3877,18 @@ export default function Home() {
     const targetId = editingTransactionId;
     const targetTransaction = transactions.find((item) => item.id === targetId);
     if (!targetTransaction) return;
-    const editingPartialState =
+    const editingPartialPaidAmount =
       editType === "expense" && !targetTransaction.isConfirmed
-        ? getPartialPaymentState(targetTransaction)
-        : null;
+        ? parseAmountInput(editPaidAmount)
+        : 0;
+    if (
+      !Number.isFinite(editingPartialPaidAmount) ||
+      editingPartialPaidAmount < 0 ||
+      editingPartialPaidAmount > amount
+    ) {
+      showToast("Ödenen tutar 0 ile toplam tutar arasında olmalıdır.");
+      return;
+    }
     if (
       isPlanRestricted &&
       updatedDate.slice(0, 7) !== targetTransaction.date.slice(0, 7) &&
@@ -3870,9 +3908,11 @@ export default function Home() {
     const updatedIsConfirmed =
       editType === "transfer"
         ? true
-        : targetTransaction.type === editType
-          ? targetTransaction.isConfirmed
-          : editType === "expense";
+        : editType === "expense" && !targetTransaction.isConfirmed
+          ? editingPartialPaidAmount >= amount
+          : targetTransaction.type === editType
+            ? targetTransaction.isConfirmed
+            : editType === "expense";
     const updatedAccount =
       editType === "transfer" ? editTransferSource : targetTransaction.account;
     const updatedToAccount =
@@ -3884,10 +3924,10 @@ export default function Home() {
         if (
           editType === "expense" &&
           !item.isConfirmed &&
-          getPartialPaymentState(item).paidAmount > 0
+          (editingPartialPaidAmount > 0 ||
+            getPartialPaymentState(item).paidAmount > 0)
         ) {
-          const state = getPartialPaymentState(item);
-          const remainingAmount = Math.max(0, amount - state.paidAmount);
+          const remainingAmount = Math.max(0, amount - editingPartialPaidAmount);
           return {
             ...item,
             date: updatedDate,
@@ -3899,7 +3939,7 @@ export default function Home() {
             note: updatedNote,
             isConfirmed: updatedIsConfirmed,
             totalAmount: amount,
-            paidAmount: state.paidAmount,
+            paidAmount: editingPartialPaidAmount,
             remainingAmount,
           };
         }
@@ -3920,15 +3960,18 @@ export default function Home() {
     closeEditTransaction();
 
     const editingRemainingAmount =
-      editingPartialState && editingPartialState.paidAmount > 0
-        ? Math.max(0, amount - editingPartialState.paidAmount)
+      editType === "expense" && !targetTransaction.isConfirmed
+        ? Math.max(0, amount - editingPartialPaidAmount)
         : amount;
     const editingUpdatedNote =
-      editingPartialState && editingPartialState.paidAmount > 0
+      editType === "expense" &&
+      !targetTransaction.isConfirmed &&
+      (editingPartialPaidAmount > 0 ||
+        getPartialPaymentState(targetTransaction).paidAmount > 0)
         ? encodePartialPaymentNote(
             updatedNote,
             amount,
-            editingPartialState.paidAmount,
+            editingPartialPaidAmount,
             editingRemainingAmount,
           )
         : updatedNote;
@@ -3943,7 +3986,7 @@ export default function Home() {
           ? { to_account: updatedToAccount ?? null }
           : {}),
         category: editType === "transfer" ? "Transfer" : editCategory,
-        amount: editingRemainingAmount,
+        amount: updatedIsConfirmed ? amount : editingRemainingAmount,
         note: editingUpdatedNote,
         is_confirmed: updatedIsConfirmed,
       })
@@ -4714,10 +4757,10 @@ export default function Home() {
                     }
                   >
                     <div className="listItem">
-                      <div>
-                        <div className="listTitle">
+                      <div className="historyTopRow">
+                        <div className="historyTitleGroup">
                           <span
-                            className={`pill ${
+                            className={`pill compactStatus ${
                               item.type !== "transfer" && !item.isConfirmed
                                 ? "pending"
                                 : item.type
@@ -4731,40 +4774,16 @@ export default function Home() {
                                   ? "Gelir"
                                   : "Gider"}
                           </span>
-                          {item.type !== "transfer" && (
-                            <span>{transactionDisplayCategory(item)}</span>
-                          )}
+                          <strong className="historyCardTitle">
+                            {item.type !== "transfer"
+                              ? transactionDisplayCategory(item)
+                              : "Transfer"}
+                          </strong>
                           {item.isSystemXL && <span className="planTinyBadge">XL</span>}
-                          {item.source === "debtPayment" && <span className="pill">Ödeme</span>}
+                          {item.source === "debtPayment" && <span className="pill compactStatus">Ödeme</span>}
                         </div>
-
-                        <div className="meta">
-                          <span>{formatDate(item.date)}</span>
-                          <span>
-                            {item.type === "transfer"
-                              ? `${accountLabels[item.account]} → ${
-                                  item.toAccount === "creditCard"
-                                    ? "Kredi Kartı Borcu"
-                                    : accountLabels[item.toAccount ?? "cash"]
-                                }`
-                              : accountLabels[item.account]}
-                          </span>
-                        </div>
-
-                        {item.note && <p className="note">{item.note}</p>}
-                        {item.type === "expense" &&
-                          !item.isConfirmed &&
-                          getPartialPaymentState(item).paidAmount > 0 && (
-                            <p className="partialPaymentNote">
-                              {formatMoney(getPartialPaymentState(item).paidAmount, privacyMode)} ödendi
-                              {" • "}Toplam {formatMoney(getPartialPaymentState(item).totalAmount, privacyMode)}
-                            </p>
-                          )}
-                      </div>
-
-                      <div>
                         <div
-                          className={`amount ${item.type} ${
+                          className={`amount historyAmount ${item.type} ${
                             item.type !== "transfer" && !item.isConfirmed ? "pending" : ""
                           }`}
                         >
@@ -4778,9 +4797,42 @@ export default function Home() {
                             privacyMode,
                           )}
                         </div>
+                      </div>
+
+                      <div className="historyMetaRow">
+                        <span>{formatDate(item.date)}</span>
+                        <span aria-hidden="true">•</span>
+                        <span>
+                          {item.type === "transfer"
+                            ? `${accountLabels[item.account]} → ${
+                                item.toAccount === "creditCard"
+                                  ? "Kredi Kartı Borcu"
+                                  : accountLabels[item.toAccount ?? "cash"]
+                              }`
+                            : accountLabels[item.account]}
+                        </span>
+                        {item.note && (
+                          <>
+                            <span aria-hidden="true">•</span>
+                            <span className="historyNoteText">{item.note}</span>
+                          </>
+                        )}
+                        {item.type === "expense" &&
+                          !item.isConfirmed &&
+                          getPartialPaymentState(item).paidAmount > 0 && (
+                            <span className="partialPaymentNote compact">
+                              {formatMoney(getPartialPaymentState(item).paidAmount, privacyMode)} ödendi
+                              {" • "}Toplam {formatMoney(getPartialPaymentState(item).totalAmount, privacyMode)}
+                            </span>
+                          )}
+                      </div>
 
                         {!(item.isSystemXL && !isXL) && (
-                          <div className="buttonRow transactionActions">
+                          <div className={`buttonRow transactionActions ${
+                            item.isConfirmed || item.type === "transfer"
+                              ? "transactionActionsCompleted"
+                              : "transactionActionsPending"
+                          }`}>
                             <button
                               className="btn info small"
                               type="button"
@@ -4797,44 +4849,40 @@ export default function Home() {
                             </button>
                             {item.type !== "transfer" && (
                               <>
-                                <button
-                                  className={`btn small ${item.isConfirmed ? "secondary" : "success"}`}
-                                  type="button"
-                                  onClick={() =>
-                                    updateTransactionConfirmation(item.id, !item.isConfirmed)
-                                  }
-                                >
-                                  {item.type === "income"
-                                    ? item.isConfirmed
-                                      ? "Almadım"
-                                      : "Aldım"
-                                    : item.isConfirmed
-                                      ? "Ödemedim"
-                                      : "Ödedim"}
-                                </button>
-                                {!item.isConfirmed && item.type === "expense" && (
-                                  <button
-                                    className={`btn small ${isXL ? "success" : "secondary lockedPlanOption"}`}
-                                    type="button"
-                                    onClick={() => {
-                                      if (!isXL) {
-                                        openXLUpgrade();
-                                        return;
+                                {!item.isConfirmed && (
+                                  <>
+                                    {item.type === "expense" && (
+                                      <button
+                                        className={`btn small ${isXL ? "success" : "secondary lockedPlanOption"}`}
+                                        type="button"
+                                        onClick={() => {
+                                          if (!isXL) {
+                                            openXLUpgrade();
+                                            return;
+                                          }
+                                          setPartialPaymentId(item.id);
+                                          setPartialPaymentAmount("");
+                                        }}
+                                      >
+                                        Birazını ödedim
+                                      </button>
+                                    )}
+                                    <button
+                                      className="btn small success"
+                                      type="button"
+                                      onClick={() =>
+                                        updateTransactionConfirmation(item.id, true)
                                       }
-                                      setPartialPaymentId(item.id);
-                                      setPartialPaymentAmount("");
-                                    }}
-                                  >
-                                    Birazını ödedim
-                                  </button>
+                                    >
+                                      {item.type === "income" ? "Aldım" : "Ödedim"}
+                                    </button>
+                                  </>
                                 )}
                               </>
                             )}
                           </div>
                         )}
                       </div>
-                    </div>
-
                     {editingTransactionId === item.id && (
                       <form
                         onSubmit={saveEditedTransaction}
@@ -4904,24 +4952,42 @@ export default function Home() {
                                 </div>
                               </>
                             ) : (
-                              <div className="field">
-                                <label>Kategori</label>
-                                <select
-                                  value={editCategory}
-                                  onChange={(event) => setEditCategory(event.target.value)}
-                                >
-                                  {[
-                                    ...new Set([
-                                      ...(editType === "income" ? incomeCategories : expenseCategories),
-                                      editCategory,
-                                    ]),
-                                  ].map((category) => (
-                                    <option key={category} value={category}>
-                                      {category}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
+                              <>
+                                <div className="field">
+                                  <label>Kategori</label>
+                                  <select
+                                    value={editCategory}
+                                    onChange={(event) => setEditCategory(event.target.value)}
+                                  >
+                                    {[
+                                      ...new Set([
+                                        ...(editType === "income" ? incomeCategories : expenseCategories),
+                                        editCategory,
+                                      ]),
+                                    ].map((category) => (
+                                      <option key={category} value={category}>
+                                        {category}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="field">
+                                  <label>Hesap</label>
+                                  <select
+                                    value={editTransferSource}
+                                    onChange={(event) =>
+                                      setEditTransferSource(event.target.value as AccountKey)
+                                    }
+                                  >
+                                    {(["cash", "bank", "creditCard", "benefit", "savings"] as AccountKey[])
+                                      .map((account) => (
+                                        <option key={account} value={account}>
+                                          {accountLabels[account]}
+                                        </option>
+                                      ))}
+                                  </select>
+                                </div>
+                              </>
                             )}
 
                           <div className="field">
@@ -4935,6 +5001,44 @@ export default function Home() {
                               placeholder="0"
                             />
                           </div>
+
+                          {editType === "expense" &&
+                            editingTransactionId &&
+                            (() => {
+                              const editingTarget = transactions.find(
+                                (item) => item.id === editingTransactionId,
+                              );
+                              return !editingTarget?.isConfirmed;
+                            })() && (
+                              <>
+                                <div className="field">
+                                  <label>Birazını ödedim (Ödenen Tutar)</label>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={privacyMode ? MASKED_MONEY : editPaidAmount}
+                                    readOnly={privacyMode}
+                                    onChange={(event) => setEditPaidAmount(event.target.value)}
+                                    placeholder="0"
+                                  />
+                                </div>
+                                <div className="field">
+                                  <label>Kalan Tutar</label>
+                                  <input
+                                    type="text"
+                                    value={formatMoney(
+                                      Math.max(
+                                        0,
+                                        parseAmountInput(editAmount) -
+                                          parseAmountInput(editPaidAmount),
+                                      ),
+                                      privacyMode,
+                                    )}
+                                    readOnly
+                                  />
+                                </div>
+                              </>
+                            )}
 
                           <div className="field">
                             <label>Tarih</label>
@@ -5549,7 +5653,7 @@ export default function Home() {
                   <div className="planActiveSummary">
                     {profile?.planSource === "trial" ? (
                       <>
-                        <strong className="planBadge">XL Plan • 31 Aralık&apos;a kadar ücretsiz erişim</strong>
+                        <strong className="planBadge">XL Plan • 1 Ocak 2027&apos;ye kadar ücretsiz erişim</strong>
                         <button
                           className="btn secondary small"
                           type="button"
@@ -6060,13 +6164,21 @@ export default function Home() {
               <div className="xlPlanCard">
                 <h3>Aylık</h3>
                 <div className="xlPlanPrice">
-                  <del>₺66/ay</del>
-                  <strong>₺{currentXLPrice}/ay</strong>
+                  {xlDiscountActive && (
+                    <del>₺{xlMonthlyNormalPrice}/ay</del>
+                  )}
+                  <strong>
+                    ₺{xlDiscountActive ? currentXLPrice : xlMonthlyNormalPrice}/ay
+                  </strong>
                 </div>
-                {currentXLPrice === 44 ? (
-                  <p>31 Aralık'a kadar geçerli kampanya fiyatı</p>
+                {xlDiscountActive ? (
+                  <p>
+                    {nativeXLPlatform
+                      ? "1 Ocak 2027'ye kadar geçerli • Google Play kampanyası"
+                      : "1 Ocak 2027'ye kadar geçerli web kampanyası"}
+                  </p>
                 ) : (
-                  <p>Aylık XL planı</p>
+                  <p>{nativeXLPlatform ? "Aylık Google Play XL planı" : "Aylık web XL planı"}</p>
                 )}
                 <button
                   className="btn xlPlanButton"
@@ -6084,13 +6196,21 @@ export default function Home() {
                 <span className="xlRecommendedBadge">Önerilen • Avantajlı</span>
                 <h3>Yıllık (12 Ay)</h3>
                 <div className="xlPlanPrice">
-                  <del>₺699/yıl</del>
-                  <strong>₺{currentXLAnnualPrice}/yıl</strong>
+                  {xlDiscountActive && (
+                    <del>₺{xlAnnualNormalPrice}/yıl</del>
+                  )}
+                  <strong>
+                    ₺{xlDiscountActive ? currentXLAnnualPrice : xlAnnualNormalPrice}/yıl
+                  </strong>
                 </div>
-                {currentXLAnnualPrice === 499 ? (
-                  <p>31 Aralık'a kadar geçerli • İlk ay özel</p>
+                {xlDiscountActive ? (
+                  <p>
+                    {nativeXLPlatform
+                      ? "1 Ocak 2027'ye kadar geçerli • Google Play kampanyası"
+                      : "1 Ocak 2027'ye kadar geçerli • Web kampanyası"}
+                  </p>
                 ) : (
-                  <p>Yıllık XL planı</p>
+                  <p>{nativeXLPlatform ? "Yıllık Google Play XL planı" : "Yıllık web XL planı"}</p>
                 )}
                 <button
                   className="btn xlPlanButton"

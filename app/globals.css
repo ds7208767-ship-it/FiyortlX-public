@@ -531,10 +531,10 @@ button {
 
         .listItem {
           display: grid;
-          grid-template-columns: 1fr auto;
-          gap: 10px;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 5px;
           align-items: center;
-          padding: 8px 10px;
+          padding: 12px;
           border: 1px solid var(--glass-border);
           border-radius: 18px;
           background: var(--panel);
@@ -548,8 +548,99 @@ button {
           gap: 6px;
         }
 
+        .historyTopRow {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .historyTitleGroup {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .historyCardTitle {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 14px;
+          font-weight: 800;
+        }
+
+        .compactStatus {
+          flex: 0 0 auto;
+          padding: 2px 8px;
+          font-size: 11px;
+          line-height: 16px;
+        }
+
+        .historyAmount {
+          flex: 0 0 auto;
+          font-size: 14px;
+          font-weight: 950;
+          white-space: nowrap;
+        }
+
+        .historyMetaRow {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          min-width: 0;
+          overflow: hidden;
+          color: #94a3b8;
+          font-size: 12px;
+          line-height: 1.25;
+          white-space: nowrap;
+        }
+
+        .historyNoteText {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .partialPaymentNote.compact {
+          flex: 0 0 auto;
+          margin-left: 3px;
+          padding: 2px 5px;
+          border: 1px solid rgba(125, 211, 252, 0.16);
+          border-radius: 999px;
+          color: #bae6fd;
+          background: rgba(14, 116, 144, 0.12);
+          font-size: 10px;
+          font-weight: 800;
+        }
+
         .transactionActions {
-          justify-content: flex-end;
+          display: grid;
+          width: 100%;
+          gap: 6px;
+          justify-content: stretch;
+        }
+
+        .transactionActionsPending {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+
+        .transactionActionsCompleted {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .transactionActions .btn {
+          min-width: 0;
+          width: 100%;
+          padding: 6px 4px;
+          font-size: 11px;
+          line-height: 18px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
 
         .listTitle {
@@ -595,9 +686,16 @@ button {
         }
 
         .editTransactionPanel {
-          width: 100%;
+          position: fixed;
+          z-index: 95;
+          left: 50%;
+          bottom: 12px;
+          width: min(calc(100% - 24px), 620px);
+          max-height: calc(100vh - 24px);
+          overflow-y: auto;
+          transform: translateX(-50%);
           padding: 16px;
-          border: 1px solid var(--glass-border);
+          border: 1px solid rgba(186, 230, 253, 0.24);
           border-radius: 18px;
           background:
             radial-gradient(circle at top left, rgba(56, 189, 248, 0.16), transparent 16rem),
@@ -1356,6 +1454,7 @@ button {
 
           .listItem {
             grid-template-columns: 1fr;
+            padding: 12px;
           }
 
           .amount {
@@ -4567,5 +4666,52 @@ button:disabled {
 
   .xlPlanOptions {
     grid-template-columns: 1fr;
+  }
+}
+
+.historyTopRow,
+.historyMetaRow,
+.transactionActions {
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  .editTransactionPanel {
+    inset: auto 0 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 88vh;
+    border-radius: 20px 20px 0 0;
+    transform: none;
+  }
+
+  .editFormGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .editActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .editActions .btn {
+    width: 100%;
+  }
+
+  .historyMetaRow {
+    font-size: 11px;
+  }
+
+  .transactionActionsPending {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .transactionActionsCompleted {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .transactionActions .btn {
+    padding: 5px 2px;
+    font-size: 10px;
   }
 }
