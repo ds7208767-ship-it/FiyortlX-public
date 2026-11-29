@@ -1,18 +1,23 @@
-import { createBrowserClient } from '@supabase/ssr'
+import { createBrowserClient } from "@supabase/ssr";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
-const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
-const hasSupabaseConfig = Boolean(supabaseUrl && supabasePublishableKey)
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+const supabaseKey =
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+const hasSupabaseConfig = Boolean(supabaseUrl && supabaseKey);
 
 if (!hasSupabaseConfig) {
-  console.error('Supabase URL or publishable key is missing; using an inactive fallback client.')
+  console.error(
+    "Supabase URL or key is missing; using an inactive fallback client.",
+  );
 }
 
-const clientConfig = supabaseUrl && supabasePublishableKey
-  ? { url: supabaseUrl, key: supabasePublishableKey }
-  : {
-      url: 'https://missing-supabase-configuration.invalid',
-      key: 'missing-supabase-publishable-key',
-    }
+const clientConfig =
+  supabaseUrl && supabaseKey
+    ? { url: supabaseUrl, key: supabaseKey }
+    : {
+        url: "https://missing-supabase-configuration.invalid",
+        key: "missing-supabase-key",
+      };
 
-export const supabase = createBrowserClient(clientConfig.url, clientConfig.key)
+export const supabase = createBrowserClient(clientConfig.url, clientConfig.key);

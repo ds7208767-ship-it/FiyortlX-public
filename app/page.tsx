@@ -884,6 +884,11 @@ export default function Home() {
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarError, setAvatarError] = useState("");
   const [profileError, setProfileError] = useState("");
+  const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [newPasswordRepeat, setNewPasswordRepeat] = useState("");
+  const [passwordChangeLoading, setPasswordChangeLoading] = useState(false);
+  const [passwordChangeError, setPasswordChangeError] = useState("");
   const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
   const [deleteAccountConfirmation, setDeleteAccountConfirmation] = useState("");
   const [deleteAccountError, setDeleteAccountError] = useState("");
@@ -3862,6 +3867,41 @@ export default function Home() {
     setEditingTransactionId(null);
   }
 
+  async function changePassword() {
+    setPasswordChangeError("");
+    if (newPassword.length < 6) {
+      setPasswordChangeError("Yeni şifre en az 6 karakter olmalı.");
+      return;
+    }
+    if (newPassword !== newPasswordRepeat) {
+      setPasswordChangeError("Yeni şifreler eşleşmiyor.");
+      return;
+    }
+
+    setPasswordChangeLoading(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        console.error("Şifre değiştirme hatası:", error);
+        setPasswordChangeError(
+          error.message?.toLowerCase().includes("password")
+            ? "Şifre güncellenemedi. En az 6 karakter kullan."
+            : "Şifre güncellenemedi. Tekrar dene.",
+        );
+        return;
+      }
+      setNewPassword("");
+      setNewPasswordRepeat("");
+      setPasswordChangeOpen(false);
+      showToast("Şifren başarıyla değiştirildi.");
+    } catch (error) {
+      console.error("Şifre değiştirme isteği başarısız:", error);
+      setPasswordChangeError("Bağlantı hatası oluştu. Tekrar dene.");
+    } finally {
+      setPasswordChangeLoading(false);
+    }
+  }
+
   async function saveEditedTransaction(event: React.FormEvent) {
     event.preventDefault();
     if (!editingTransactionId || !user) return;
@@ -5680,6 +5720,73 @@ export default function Home() {
                   </>
                 )}
               </div>
+            </div>
+
+            <div className="accountDetail passwordChangeDetail">
+              <button
+                className="btn secondary accountActionButton w-full"
+                type="button"
+                onClick={() => {
+                  setPasswordChangeError("");
+                  setPasswordChangeOpen((open) => !open);
+                }}
+              >
+                Şifre Değiştir
+              </button>
+              {passwordChangeOpen && (
+                <div className="passwordChangeForm">
+                  <div className="field">
+                    <label htmlFor="profile-new-password">Yeni Şifre</label>
+                    <input
+                      id="profile-new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                      placeholder="En az 6 karakter"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="profile-new-password-repeat">Yeni Şifre (Tekrar)</label>
+                    <input
+                      id="profile-new-password-repeat"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={6}
+                      value={newPasswordRepeat}
+                      onChange={(event) => setNewPasswordRepeat(event.target.value)}
+                      placeholder="Şifreyi tekrar gir"
+                    />
+                  </div>
+                  {passwordChangeError && (
+                    <p className="accountError" role="alert">{passwordChangeError}</p>
+                  )}
+                  <div className="passwordChangeActions">
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      onClick={() => {
+                        setPasswordChangeOpen(false);
+                        setPasswordChangeError("");
+                        setNewPassword("");
+                        setNewPasswordRepeat("");
+                      }}
+                      disabled={passwordChangeLoading}
+                    >
+                      İptal
+                    </button>
+                    <button
+                      className="btn success"
+                      type="button"
+                      onClick={() => void changePassword()}
+                      disabled={passwordChangeLoading}
+                    >
+                      {passwordChangeLoading ? "Kaydediliyor..." : "Kaydet"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="accountDataActions">

@@ -2690,6 +2690,25 @@ body {
   font-size: 14px;
 }
 
+.passwordChangeDetail {
+  gap: 10px;
+}
+
+.passwordChangeForm {
+  display: grid;
+  gap: 10px;
+}
+
+.passwordChangeActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.passwordChangeActions .btn {
+  width: 100%;
+}
+
 .planValue {
   display: flex;
   flex-wrap: wrap;
@@ -3537,6 +3556,37 @@ button:disabled {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.7;
+}
+
+.authForgotButton {
+  width: fit-content;
+  margin: 8px 0 0 auto;
+  padding: 4px 0;
+  border: 0;
+  color: #7dd3fc;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.authForgotButton:hover {
+  color: #bae6fd;
+}
+
+.authResetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 4px;
+  color: #e2e8f0;
+  font-size: 14px;
+}
+
+.authResetHeader span {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 800;
 }
 
 .authMessage {
