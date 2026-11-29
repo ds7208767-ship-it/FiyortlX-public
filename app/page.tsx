@@ -170,7 +170,8 @@ function isXLDiscountActive(date = new Date()) {
 }
 
 function getTrialExpiresAt(createdAt: string) {
-  return "2026-12-31T23:59:59.999Z";
+  void createdAt;
+  return "2027-01-01T00:00:00.000Z";
 }
 
 function mapUserProfile(
