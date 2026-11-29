@@ -1,10 +1,11 @@
 import { createBrowserClient } from "@supabase/ssr";
 
-const supabaseUrl =
-  (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
-    .trim()
-    .replace(/^["']|["']$/g, "") ||
-  "https://pqsgllbszrjokdwhldvg.supabase.co";
+const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
+  .trim()
+  .replace(/^["']|["']$/g, "");
+const supabaseUrl = rawUrl.startsWith("http")
+  ? rawUrl
+  : "https://pqsgllbszrjokdwhldvg.supabase.co";
 
 const supabaseKey =
   (
