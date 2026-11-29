@@ -30,6 +30,9 @@ export type Transaction = {
   isSystemXL?: boolean;
   source?: "manual" | "debtPayment";
   debtId?: string;
+  totalAmount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
 };
 
 export type FixedIncome = {

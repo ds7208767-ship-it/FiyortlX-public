@@ -143,13 +143,15 @@ function isUserXL(profile: UserProfile | null, now = new Date()) {
 }
 
 function getXLMonthlyPrice(date = new Date()) {
-  return localDateKey(date) <= "2026-12-30" ? 44 : 66;
+  return localDateKey(date) <= "2026-12-31" ? 44 : 66;
+}
+
+function getXLAnnualPrice(date = new Date()) {
+  return localDateKey(date) <= "2026-12-31" ? 499 : 699;
 }
 
 function getTrialExpiresAt(createdAt: string) {
-  const registeredAt = new Date(createdAt);
-  if (!Number.isFinite(registeredAt.getTime())) return null;
-  return new Date(registeredAt.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  return "2026-12-31T23:59:59.999Z";
 }
 
 function mapUserProfile(
@@ -194,9 +196,25 @@ type DatabaseTransactionRow = {
   is_system_xl?: boolean | null;
   source?: string | null;
   debt_id?: string | null;
+  total_amount?: string | number | null;
+  paid_amount?: string | number | null;
+  remaining_amount?: string | number | null;
 };
 
 function mapDatabaseTransaction(row: DatabaseTransactionRow): Transaction {
+  const parsedNote = parsePartialPaymentNote(String(row.note ?? ""));
+  const directTotal =
+    row.total_amount != null && Number.isFinite(Number(row.total_amount))
+      ? Number(row.total_amount)
+      : parsedNote.totalAmount;
+  const directPaid =
+    row.paid_amount != null && Number.isFinite(Number(row.paid_amount))
+      ? Number(row.paid_amount)
+      : parsedNote.paidAmount;
+  const directRemaining =
+    row.remaining_amount != null && Number.isFinite(Number(row.remaining_amount))
+      ? Number(row.remaining_amount)
+      : parsedNote.remainingAmount;
   return {
     id: String(row.id),
     date: String(row.date),
@@ -207,12 +225,15 @@ function mapDatabaseTransaction(row: DatabaseTransactionRow): Transaction {
     generatedMonth: row.generated_month ? String(row.generated_month) : undefined,
     category: String(row.category),
     amount: Number(row.amount),
-    note: String(row.note ?? ""),
+    note: parsedNote.note,
     createdAt: String(row.created_at),
     isConfirmed: row.is_confirmed == null ? true : Boolean(row.is_confirmed),
     isSystemXL: Boolean(row.is_system_xl),
     source: (row.source as "manual" | "debtPayment") ?? "manual",
     debtId: row.debt_id ? String(row.debt_id) : undefined,
+    totalAmount: directTotal,
+    paidAmount: directPaid,
+    remainingAmount: directRemaining,
   };
 }
 
@@ -275,14 +296,12 @@ const planComparisonRows: {
   feature: string;
   free: string;
   xl: string;
-  comingSoon?: boolean;
 }[] = [
   { feature: "Temel Hesaplar & Bakiye", free: "Açık", xl: "Açık" },
   { feature: "Aylık İşlem Hakkı", free: "Ayda 3 işlem", xl: "Sınırsız" },
   { feature: "Kredi Kartı Taksit Takibi", free: "Sadece Peşin", xl: "2–12 Taksit" },
   { feature: "Analiz Tarih Aralığı", free: "Sadece Bu Ay", xl: "Geçmiş, Gelecek & Özel Aralık" },
-  { feature: "AI Finans Analizi", free: "—", xl: "Yakında", comingSoon: true },
-  { feature: "Birikim Hedefleri (Kumbara)", free: "—", xl: "Yakında", comingSoon: true },
+  { feature: "Birazını ödedim (Parçalı ödeme takibi)", free: "—", xl: "Açık" },
   { feature: "CSV Dışa Aktarma & Hesap Silme", free: "Açık", xl: "Açık" },
 ];
 
@@ -410,6 +429,55 @@ function formatMoney(value: number, hidden = false) {
     currency: "TRY",
     maximumFractionDigits: 0,
   }).format(Number.isFinite(value) ? value : 0);
+}
+
+function formatCompactBadgeAmount(value: number) {
+  if (!Number.isFinite(value)) return "₺0";
+  if (value < 1000) return `₺${Math.round(value).toLocaleString("tr-TR")}`;
+  const compact = value / 1000;
+  const digits = compact >= 10 ? 1 : 1;
+  const formatted = new Intl.NumberFormat("tr-TR", {
+    maximumFractionDigits: digits,
+  }).format(compact);
+  return `${formatted}K`;
+}
+
+const PARTIAL_PAYMENT_MARKER = "[FiyortXPartial:";
+
+function encodePartialPaymentNote(
+  note: string,
+  totalAmount: number,
+  paidAmount: number,
+  remainingAmount: number,
+) {
+  const cleanNote = note.replace(/\s*\[FiyortXPartial:[^\]]*\]\s*$/g, "").trim();
+  return `${cleanNote}${cleanNote ? " " : ""}${PARTIAL_PAYMENT_MARKER}total=${totalAmount};paid=${paidAmount};remaining=${remainingAmount}]`;
+}
+
+function parsePartialPaymentNote(note: string) {
+  const match = note.match(/\[FiyortXPartial:total=([0-9.]+);paid=([0-9.]+);remaining=([0-9.]+)\]/);
+  const cleanNote = note.replace(/\s*\[FiyortXPartial:[^\]]*\]\s*$/g, "").trim();
+  if (!match) return { note: cleanNote, totalAmount: undefined, paidAmount: undefined, remainingAmount: undefined };
+  return {
+    note: cleanNote,
+    totalAmount: Number(match[1]),
+    paidAmount: Number(match[2]),
+    remainingAmount: Number(match[3]),
+  };
+}
+
+function getPartialPaymentState(item: Transaction) {
+  const fallbackTotal = item.totalAmount ?? item.amount;
+  return {
+    totalAmount: Number.isFinite(fallbackTotal) && fallbackTotal > 0 ? fallbackTotal : item.amount,
+    paidAmount: Number.isFinite(item.paidAmount) ? Math.max(0, item.paidAmount ?? 0) : 0,
+    remainingAmount:
+      item.remainingAmount != null && Number.isFinite(item.remainingAmount)
+        ? Math.max(0, item.remainingAmount)
+        : item.isConfirmed
+          ? 0
+          : item.amount,
+  };
 }
 
 function formatSignedMoney(value: number, hidden = false) {
@@ -541,6 +609,15 @@ function calculateBalances(baseBalances: BaseBalances, items: Transaction[]) {
       if (item.account === "bank") bank -= item.amount;
       if (item.account === "benefit") benefit -= item.amount;
       if (item.account === "creditCard") creditDebt += item.amount;
+    }
+    if (item.type === "expense" && !item.isConfirmed) {
+      const partialPaid = getPartialPaymentState(item).paidAmount;
+      if (partialPaid > 0) {
+        if (item.account === "cash") cash -= partialPaid;
+        if (item.account === "bank") bank -= partialPaid;
+        if (item.account === "benefit") benefit -= partialPaid;
+        if (item.account === "creditCard") creditDebt += partialPaid;
+      }
     }
 
     if (item.type === "income" && item.isConfirmed) {
@@ -839,6 +916,8 @@ export default function Home() {
   const [installmentCount, setInstallmentCount] = useState("1");
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [editType, setEditType] = useState<TransactionType>("expense");
+  const [partialPaymentId, setPartialPaymentId] = useState<string | null>(null);
+  const [partialPaymentAmount, setPartialPaymentAmount] = useState("");
   const [editTransferSource, setEditTransferSource] = useState<AccountKey>("bank");
   const [editTransferTarget, setEditTransferTarget] = useState<AccountKey>("cash");
   const [editCategory, setEditCategory] = useState(expenseCategories[0]);
@@ -858,6 +937,7 @@ export default function Home() {
   const isXL = isUserXL(profile, new Date(planClock));
   const isPlanRestricted = profile !== null && !isXL;
   const currentXLPrice = getXLMonthlyPrice(new Date(planClock));
+  const currentXLAnnualPrice = getXLAnnualPrice(new Date(planClock));
   const trialExpiryTimestamp = profile?.planExpiresAt
     ? new Date(profile.planExpiresAt).getTime()
     : Number.NaN;
@@ -3429,6 +3509,82 @@ export default function Home() {
       return;
     }
 
+    if (transaction.type === "expense" && isConfirmed) {
+      const state = getPartialPaymentState(transaction);
+      if (state.paidAmount > 0) {
+        const updatedNote = encodePartialPaymentNote(
+          transaction.note,
+          state.totalAmount,
+          state.totalAmount,
+          0,
+        );
+        setTransactions((current) =>
+          current.map((item) =>
+            item.id === transactionId
+              ? {
+                  ...item,
+                  amount: state.totalAmount,
+                  isConfirmed: true,
+                  totalAmount: state.totalAmount,
+                  paidAmount: state.totalAmount,
+                  remainingAmount: 0,
+                  note: parsePartialPaymentNote(updatedNote).note,
+                }
+              : item,
+          ),
+        );
+        const { error } = await supabase
+          .from("transactions")
+          .update({ amount: state.totalAmount, is_confirmed: true, note: updatedNote })
+          .eq("id", transactionId)
+          .eq("user_id", user.id);
+        if (error) {
+          console.error("Kısmi ödeme tamamlama hatası:", error);
+        } else {
+          showToast("Gider tamamen ödendi.");
+        }
+        return;
+      }
+    }
+
+    if (transaction.type === "expense" && !isConfirmed) {
+      const state = getPartialPaymentState(transaction);
+      if (transaction.isConfirmed && state.paidAmount > 0) {
+        const restoredNote = encodePartialPaymentNote(
+          transaction.note,
+          state.totalAmount,
+          0,
+          state.totalAmount,
+        );
+        setTransactions((current) =>
+          current.map((item) =>
+            item.id === transactionId
+              ? {
+                  ...item,
+                  amount: state.totalAmount,
+                  isConfirmed: false,
+                  totalAmount: state.totalAmount,
+                  paidAmount: 0,
+                  remainingAmount: state.totalAmount,
+                  note: transaction.note,
+                }
+              : item,
+          ),
+        );
+        await supabase
+          .from("transactions")
+          .update({
+            amount: state.totalAmount,
+            is_confirmed: false,
+            note: restoredNote,
+          })
+          .eq("id", transactionId)
+          .eq("user_id", user.id);
+        showToast("Gider beklemeye alındı.");
+        return;
+      }
+    }
+
     setTransactions((current) =>
       current.map((item) =>
         item.id === transactionId ? { ...item, isConfirmed } : item,
@@ -3456,10 +3612,156 @@ export default function Home() {
     }
   }
 
+  async function submitPartialPayment() {
+    if (!user || !partialPaymentId) return;
+    if (!isXL) {
+      setPartialPaymentId(null);
+      setPartialPaymentAmount("");
+      openXLUpgrade();
+      return;
+    }
+
+    const transaction = transactions.find((item) => item.id === partialPaymentId);
+    const amount = parseAmountInput(partialPaymentAmount);
+    const state = transaction ? getPartialPaymentState(transaction) : null;
+    if (
+      !transaction ||
+      !state ||
+      transaction.type !== "expense" ||
+      transaction.isConfirmed ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > state.remainingAmount
+    ) {
+      showToast("Lütfen kalan tutara eşit veya daha küçük geçerli bir tutar gir.");
+      return;
+    }
+
+    const isFullPayment = amount >= state.remainingAmount;
+    const paidAmount = isFullPayment ? state.totalAmount : state.paidAmount + amount;
+    const remainingAmount = isFullPayment ? 0 : Math.max(0, state.remainingAmount - amount);
+    const updatedNote = encodePartialPaymentNote(
+      transaction.note,
+      state.totalAmount,
+      paidAmount,
+      remainingAmount,
+    );
+
+    if (isFullPayment) {
+      const { error } = await supabase
+        .from("transactions")
+        .update({
+          amount: state.totalAmount,
+          is_confirmed: true,
+          note: updatedNote,
+        })
+        .eq("id", transaction.id)
+        .eq("user_id", user.id);
+      if (error) {
+        console.error("Tam ödeme güncelleme hatası:", error);
+        showToast("Tam ödeme kaydedilemedi.");
+        return;
+      }
+      setTransactions((current) =>
+        current.map((item) =>
+          item.id === transaction.id
+            ? {
+                ...item,
+                amount: state.totalAmount,
+                isConfirmed: true,
+                totalAmount: state.totalAmount,
+                paidAmount,
+                remainingAmount: 0,
+                note: transaction.note,
+              }
+            : item,
+        ),
+      );
+      showToast("Gider tamamen ödendi.");
+    } else {
+      const { error } = await supabase
+        .from("transactions")
+        .update({
+          amount: remainingAmount,
+          is_confirmed: false,
+          note: updatedNote,
+        })
+        .eq("id", transaction.id)
+        .eq("user_id", user.id);
+      if (error) {
+        console.error("Kısmi ödeme kaydetme hatası:", error);
+        showToast("Kısmi ödeme kaydedilemedi.");
+        return;
+      }
+      setTransactions((current) =>
+        current.map((item) =>
+          item.id === transaction.id
+            ? {
+                ...item,
+                amount: remainingAmount,
+                isConfirmed: false,
+                totalAmount: state.totalAmount,
+                paidAmount,
+                remainingAmount,
+                note: transaction.note,
+              }
+            : item,
+        ),
+      );
+      showToast(`₺${Math.round(amount).toLocaleString("tr-TR")} ödendi; kalan ₺${Math.round(remainingAmount).toLocaleString("tr-TR")}.`);
+    }
+
+    setPartialPaymentId(null);
+    setPartialPaymentAmount("");
+  }
+
   async function undoTransaction(transactionId: string) {
     if (!user) return;
     const target = transactions.find((item) => item.id === transactionId);
     if (!target) return;
+    if (target.type === "expense" && !target.isConfirmed) {
+      const partialState = getPartialPaymentState(target);
+      if (partialState.paidAmount > 0) {
+        const restoredNote = encodePartialPaymentNote(
+          target.note,
+          partialState.totalAmount,
+          0,
+          partialState.totalAmount,
+        );
+        const { error } = await supabase
+          .from("transactions")
+          .update({
+            amount: partialState.totalAmount,
+            is_confirmed: false,
+            note: restoredNote,
+          })
+          .eq("id", transactionId)
+          .eq("user_id", user.id);
+        if (error) {
+          console.error("Kısmi ödeme geri alma hatası:", error);
+          showToast("Ödenen kısım geri alınamadı.");
+          return;
+        }
+        setTransactions((current) =>
+          current.map((item) =>
+            item.id === transactionId
+              ? {
+                  ...item,
+                  amount: partialState.totalAmount,
+                  isConfirmed: false,
+                  totalAmount: partialState.totalAmount,
+                  paidAmount: 0,
+                  remainingAmount: partialState.totalAmount,
+                  note: target.note,
+                }
+              : item,
+          ),
+        );
+        setPendingDeleteId(null);
+        showToast("Ödenen kısım geri alındı; işlem beklemeye döndü.");
+        return;
+      }
+    }
 
     setDeletingTransactionId(transactionId);
     try {
@@ -3515,7 +3817,12 @@ export default function Home() {
     setEditTransferSource(transaction.account);
     setEditTransferTarget(transaction.toAccount ?? "cash");
     setEditCategory(transaction.category);
-    setEditAmount(String(transaction.amount));
+    if (transaction.type === "expense" && !transaction.isConfirmed) {
+      const state = getPartialPaymentState(transaction);
+      setEditAmount(String(state.paidAmount > 0 ? state.totalAmount : transaction.amount));
+    } else {
+      setEditAmount(String(transaction.amount));
+    }
     setEditNote(transaction.note);
     setEditDate(transaction.date);
   }
@@ -3540,6 +3847,10 @@ export default function Home() {
     const targetId = editingTransactionId;
     const targetTransaction = transactions.find((item) => item.id === targetId);
     if (!targetTransaction) return;
+    const editingPartialState =
+      editType === "expense" && !targetTransaction.isConfirmed
+        ? getPartialPaymentState(targetTransaction)
+        : null;
     if (
       isPlanRestricted &&
       updatedDate.slice(0, 7) !== targetTransaction.date.slice(0, 7) &&
@@ -3570,6 +3881,28 @@ export default function Home() {
     setTransactions((current) =>
       current.map((item) => {
         if (item.id !== targetId) return item;
+        if (
+          editType === "expense" &&
+          !item.isConfirmed &&
+          getPartialPaymentState(item).paidAmount > 0
+        ) {
+          const state = getPartialPaymentState(item);
+          const remainingAmount = Math.max(0, amount - state.paidAmount);
+          return {
+            ...item,
+            date: updatedDate,
+            type: editType,
+            account: updatedAccount,
+            toAccount: updatedToAccount,
+            category: editCategory,
+            amount: remainingAmount,
+            note: updatedNote,
+            isConfirmed: updatedIsConfirmed,
+            totalAmount: amount,
+            paidAmount: state.paidAmount,
+            remainingAmount,
+          };
+        }
         return {
           ...item,
           date: updatedDate,
@@ -3586,6 +3919,20 @@ export default function Home() {
 
     closeEditTransaction();
 
+    const editingRemainingAmount =
+      editingPartialState && editingPartialState.paidAmount > 0
+        ? Math.max(0, amount - editingPartialState.paidAmount)
+        : amount;
+    const editingUpdatedNote =
+      editingPartialState && editingPartialState.paidAmount > 0
+        ? encodePartialPaymentNote(
+            updatedNote,
+            amount,
+            editingPartialState.paidAmount,
+            editingRemainingAmount,
+          )
+        : updatedNote;
+
     const { error } = await supabase
       .from("transactions")
       .update({
@@ -3596,8 +3943,8 @@ export default function Home() {
           ? { to_account: updatedToAccount ?? null }
           : {}),
         category: editType === "transfer" ? "Transfer" : editCategory,
-        amount,
-        note: updatedNote,
+        amount: editingRemainingAmount,
+        note: editingUpdatedNote,
         is_confirmed: updatedIsConfirmed,
       })
       .eq("id", targetId)
@@ -4405,6 +4752,14 @@ export default function Home() {
                         </div>
 
                         {item.note && <p className="note">{item.note}</p>}
+                        {item.type === "expense" &&
+                          !item.isConfirmed &&
+                          getPartialPaymentState(item).paidAmount > 0 && (
+                            <p className="partialPaymentNote">
+                              {formatMoney(getPartialPaymentState(item).paidAmount, privacyMode)} ödendi
+                              {" • "}Toplam {formatMoney(getPartialPaymentState(item).totalAmount, privacyMode)}
+                            </p>
+                          )}
                       </div>
 
                       <div>
@@ -4414,7 +4769,14 @@ export default function Home() {
                           }`}
                         >
                           {item.type === "income" ? "+" : item.type === "expense" ? "−" : "↔ "}
-                          {formatMoney(item.amount, privacyMode)}
+                          {formatMoney(
+                            item.type === "expense"
+                              ? item.isConfirmed
+                                ? getPartialPaymentState(item).totalAmount
+                                : getPartialPaymentState(item).remainingAmount
+                              : item.amount,
+                            privacyMode,
+                          )}
                         </div>
 
                         {!(item.isSystemXL && !isXL) && (
@@ -4434,21 +4796,39 @@ export default function Home() {
                               Geri Al
                             </button>
                             {item.type !== "transfer" && (
-                              <button
-                                className={`btn small ${item.isConfirmed ? "secondary" : "success"}`}
-                                type="button"
-                                onClick={() =>
-                                  updateTransactionConfirmation(item.id, !item.isConfirmed)
-                                }
-                              >
-                                {item.type === "income"
-                                  ? item.isConfirmed
-                                    ? "Almadım"
-                                    : "Aldım"
-                                  : item.isConfirmed
-                                    ? "Ödemedim"
-                                    : "Ödedim"}
-                              </button>
+                              <>
+                                <button
+                                  className={`btn small ${item.isConfirmed ? "secondary" : "success"}`}
+                                  type="button"
+                                  onClick={() =>
+                                    updateTransactionConfirmation(item.id, !item.isConfirmed)
+                                  }
+                                >
+                                  {item.type === "income"
+                                    ? item.isConfirmed
+                                      ? "Almadım"
+                                      : "Aldım"
+                                    : item.isConfirmed
+                                      ? "Ödemedim"
+                                      : "Ödedim"}
+                                </button>
+                                {!item.isConfirmed && item.type === "expense" && (
+                                  <button
+                                    className={`btn small ${isXL ? "success" : "secondary lockedPlanOption"}`}
+                                    type="button"
+                                    onClick={() => {
+                                      if (!isXL) {
+                                        openXLUpgrade();
+                                        return;
+                                      }
+                                      setPartialPaymentId(item.id);
+                                      setPartialPaymentAmount("");
+                                    }}
+                                  >
+                                    Birazını ödedim
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         )}
@@ -4620,6 +5000,25 @@ export default function Home() {
 
             <div className="analysisDateFilterPanel glass">
               <div className="analysisDateFilterGroups">
+                <div className="analysisDateFilterGroup" role="group" aria-label="Tek ay">
+                  <button
+                    className={`analysisDatePill ${effectiveAnalysisDateFilter === "month" ? "active" : ""} ${isPlanRestricted ? "lockedPlanOption" : ""}`}
+                    type="button"
+                    aria-pressed={effectiveAnalysisDateFilter === "month"}
+                    aria-disabled={isPlanRestricted}
+                    onClick={() => {
+                      if (isPlanRestricted) {
+                        openXLUpgrade();
+                        return;
+                      }
+                      setAnalysisDateFilter("month");
+                      if (!selectedMonth) setSelectedMonth(currentMonth);
+                    }}
+                  >
+                    {isPlanRestricted && <PlanLockIcon />}
+                    Tek Ay
+                  </button>
+                </div>
                 <div className="analysisDateFilterGroup" role="group" aria-label="Geçmiş dönem">
                   <span>Geçmiş</span>
                   {([
@@ -5148,9 +5547,19 @@ export default function Home() {
               <div className="planValue">
                 {isXL ? (
                   <div className="planActiveSummary">
-                    <strong className="planBadge">Fiyor₺X XL Aktif</strong>
-                    {profile?.planSource === "trial" && trialDaysRemaining !== null && (
-                      <span>{trialDaysRemaining} gün deneme kaldı</span>
+                    {profile?.planSource === "trial" ? (
+                      <>
+                        <strong className="planBadge">XL Plan • 31 Aralık&apos;a kadar ücretsiz erişim</strong>
+                        <button
+                          className="btn secondary small"
+                          type="button"
+                          onClick={openXLUpgrade}
+                        >
+                          Paketleri İncele
+                        </button>
+                      </>
+                    ) : (
+                      <strong className="planBadge">XL Plan Aktif</strong>
                     )}
                   </div>
                 ) : (
@@ -5308,6 +5717,64 @@ export default function Home() {
           </section>
         </div>
       )}
+      {partialPaymentId && (
+        <div
+          className="deleteConfirmOverlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setPartialPaymentId(null);
+              setPartialPaymentAmount("");
+            }
+          }}
+        >
+          <section
+            className="deleteConfirmModal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="partial-payment-title"
+          >
+            <h2 id="partial-payment-title">Birazını ödedim</h2>
+            {(() => {
+              const transaction = transactions.find((item) => item.id === partialPaymentId);
+              return (
+                <p>
+                  {transaction ? transactionDisplayCategory(transaction) : "İşlem"} bekleyen tutarı:
+                  {" "}<strong>{formatMoney(transaction?.amount ?? 0, privacyMode)}</strong>
+                </p>
+              );
+            })()}
+            <label className="field partialPaymentField">
+              <span>Ödenen tutar</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                step="0.01"
+                autoFocus
+                value={partialPaymentAmount}
+                onChange={(event) => setPartialPaymentAmount(event.target.value)}
+                placeholder="150"
+              />
+            </label>
+            <div className="deleteConfirmActions">
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => {
+                  setPartialPaymentId(null);
+                  setPartialPaymentAmount("");
+                }}
+              >
+                İptal
+              </button>
+              <button className="btn success" type="button" onClick={() => void submitPartialPayment()}>
+                Onayla
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {user && (pendingDeleteTransaction || pendingDeleteGoal) && (
         <div
           className="deleteConfirmOverlay"
@@ -5339,7 +5806,13 @@ export default function Home() {
               </svg>
             </div>
             <h2 id="delete-item-title">
-              {pendingDeleteGoal ? "Hedef silinsin mi?" : "İşlem silinsin mi?"}
+              {pendingDeleteGoal
+                ? "Hedef silinsin mi?"
+                : pendingDeleteTransaction &&
+                    !pendingDeleteTransaction.isConfirmed &&
+                    getPartialPaymentState(pendingDeleteTransaction).paidAmount > 0
+                  ? "Ödenen kısım geri alınsın mı?"
+                  : "İşlem silinsin mi?"}
             </h2>
             <div className="deleteConfirmTransaction">
               {pendingDeleteGoal ? (
@@ -5359,7 +5832,13 @@ export default function Home() {
                       : pendingDeleteTransaction?.type === "expense"
                         ? "−"
                         : "↔ "}
-                    {formatMoney(pendingDeleteTransaction?.amount ?? 0, privacyMode)}
+                    {formatMoney(
+                      pendingDeleteTransaction?.type === "expense" &&
+                      getPartialPaymentState(pendingDeleteTransaction).paidAmount > 0
+                        ? getPartialPaymentState(pendingDeleteTransaction).totalAmount
+                        : pendingDeleteTransaction?.amount ?? 0,
+                      privacyMode,
+                    )}
                   </span>
                 </>
               )}
@@ -5367,6 +5846,10 @@ export default function Home() {
             <p id="delete-item-description">
               {pendingDeleteGoal
                 ? "Bu birikim hedefini kalıcı olarak silmek istediğine emin misin?"
+                : pendingDeleteTransaction &&
+                    !pendingDeleteTransaction.isConfirmed &&
+                    getPartialPaymentState(pendingDeleteTransaction).paidAmount > 0
+                  ? "Ödenen tutar hesaba geri iade edilip işlem tam tutarıyla beklemeye dönecek."
                 : "Bu işlemi geri almak istediğine emin misin?"}
             </p>
             <div className="deleteConfirmActions">
@@ -5573,6 +6056,55 @@ export default function Home() {
               </button>
             </header>
 
+            <div className="xlPlanOptions">
+              <div className="xlPlanCard">
+                <h3>Aylık</h3>
+                <div className="xlPlanPrice">
+                  <del>₺66/ay</del>
+                  <strong>₺{currentXLPrice}/ay</strong>
+                </div>
+                {currentXLPrice === 44 ? (
+                  <p>31 Aralık'a kadar geçerli kampanya fiyatı</p>
+                ) : (
+                  <p>Aylık XL planı</p>
+                )}
+                <button
+                  className="btn xlPlanButton"
+                  type="button"
+                  onClick={() => {
+                    setXLUpgradeOpen(false);
+                    showToast("Aylık XL paketi seçildi.");
+                  }}
+                >
+                  Aylık XL&apos;ye Geç
+                </button>
+              </div>
+
+              <div className="xlPlanCard recommended">
+                <span className="xlRecommendedBadge">Önerilen • Avantajlı</span>
+                <h3>Yıllık (12 Ay)</h3>
+                <div className="xlPlanPrice">
+                  <del>₺699/yıl</del>
+                  <strong>₺{currentXLAnnualPrice}/yıl</strong>
+                </div>
+                {currentXLAnnualPrice === 499 ? (
+                  <p>31 Aralık'a kadar geçerli • İlk ay özel</p>
+                ) : (
+                  <p>Yıllık XL planı</p>
+                )}
+                <button
+                  className="btn xlPlanButton"
+                  type="button"
+                  onClick={() => {
+                    setXLUpgradeOpen(false);
+                    showToast("Yıllık XL paketi seçildi.");
+                  }}
+                >
+                  Yıllık XL&apos;ye Geç
+                </button>
+              </div>
+            </div>
+
             <div className="planComparisonScroll">
               <table className="planComparisonTable">
                 <thead>
@@ -5588,11 +6120,7 @@ export default function Home() {
                       <th scope="row">{row.feature}</th>
                       <td>{row.free}</td>
                       <td>
-                        {row.comingSoon ? (
-                          <span className="comingSoonBadge">{row.xl}</span>
-                        ) : (
-                          row.xl
-                        )}
+                        {row.xl}
                       </td>
                     </tr>
                   ))}
@@ -5600,29 +6128,6 @@ export default function Home() {
               </table>
             </div>
 
-            <div className="xlPriceCard">
-              <div>
-                <strong>
-                  {currentXLPrice === 44
-                    ? "30 Aralık 2026'ya kadar Kurucu Fiyat"
-                    : "XL Plan fiyatı"}
-                </strong>
-                <span>
-                  ₺{currentXLPrice}/ay
-                  {currentXLPrice === 44 && (
-                    <del>₺66/ay</del>
-                  )}
-                </span>
-              </div>
-              <p>
-                {currentXLPrice === 44
-                  ? "Kurucu fiyatı 30 Aralık 2026 dahil geçerlidir."
-                  : "Kurucu fiyat dönemi sona erdi."}
-              </p>
-              <button className="btn xlPurchasePending" type="button" disabled>
-                XL&apos;ye Geç (Play Store Ödemesi Yakında)
-              </button>
-            </div>
           </section>
         </div>
       )}
@@ -6148,6 +6653,7 @@ function FlowChart({
     net: number;
     topCategory: string;
     topCategoryTotal: number;
+    categoryTotals: Record<string, number>;
   }[];
   privacyMode: boolean;
 }) {
@@ -6169,6 +6675,12 @@ function FlowChart({
 
   return (
     <div className="chartBox">
+      <div className="flowLegend" aria-label="Akış grafiği açıklaması">
+        <span><i className="flowLegendDot income" />Yeşil çubuk: Gelir</span>
+        <span><i className="flowLegendDot expense" />Kırmızı çubuk: Gider</span>
+        <span><i className="flowLegendDot net" />Mavi çubuk: Net Akış</span>
+        <small>Aylık karşılaştırma</small>
+      </div>
       <svg
         className="flowSvg"
         width={width}
@@ -6267,10 +6779,23 @@ function FlowChart({
             <span>Gelir: {formatMoney(item.income, privacyMode)}</span>
             <span>Gider: {formatMoney(item.expense, privacyMode)}</span>
             <span>Net: {formatMoney(item.net, privacyMode)}</span>
-            <span>
-              Baskın gider: {item.topCategory}
-              {item.topCategoryTotal > 0 ? ` / ${formatMoney(item.topCategoryTotal, privacyMode)}` : ""}
-            </span>
+            <div className="flowExpenseList">
+              {Object.entries(item.categoryTotals)
+                .sort((a, b) => b[1] - a[1])
+                .map(([category, total], index) => {
+                  const percent = item.expense > 0 ? (total / item.expense) * 100 : 0;
+                  const color =
+                    expenseCategoryColors[category] ??
+                    chartColors[index % chartColors.length];
+                  return (
+                    <div className="flowExpenseItem" key={category}>
+                      <i style={{ background: color }} />
+                      <span>{category}</span>
+                      <strong>{formatMoney(total, privacyMode)} · %{percent.toFixed(1)}</strong>
+                    </div>
+                  );
+                })}
+            </div>
           </div>
         ))}
       </div>
@@ -6424,6 +6949,41 @@ function PieChart({
               transform="rotate(-90 120 120)"
             />
           ) : null;
+        })}
+
+        {expenseSegments.map((item) => {
+          if (item.ratio <= 0) return null;
+          const consumedRatio = expenseSegments
+            .slice(0, expenseSegments.indexOf(item))
+            .reduce((sum, previousItem) => sum + previousItem.ratio, 0);
+          const angle = (-90 + (consumedRatio + item.ratio / 2) * 360) * (Math.PI / 180);
+          const badgeRadius = 62;
+          const cx = 120 + Math.cos(angle) * badgeRadius;
+          const cy = 120 + Math.sin(angle) * badgeRadius;
+          const label = formatCompactBadgeAmount(item.total);
+
+          return (
+            <g key={`badge-${item.category}`} className="pieAmountBadge">
+              <circle
+                cx={cx}
+                cy={cy}
+                r="20"
+                fill="#0B1528"
+                stroke={item.color}
+                strokeWidth="3"
+              />
+              <text
+                x={cx}
+                y={cy + 4}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={label.length > 6 ? "9" : "10"}
+                fontWeight="950"
+              >
+                {label}
+              </text>
+            </g>
+          );
         })}
 
         <circle
