@@ -6366,12 +6366,15 @@ export default function Home() {
         aria-hidden={!isLoading}
       >
         <Image
-          src="/fiyor-splash.jpg"
+          src="/bg-fjord.jpg"
           alt=""
           fill
           sizes="100vw"
           preload
-          className="object-cover"
+          className="fixed inset-0 -z-10 h-full w-full object-cover"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
         />
       </div>
     </>
