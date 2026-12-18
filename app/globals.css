@@ -3278,6 +3278,36 @@ button:disabled {
   gap: 13px;
 }
 
+.monthlyLimitSummary {
+  display: grid;
+  gap: 7px;
+  padding: 13px 14px;
+  border: 1px solid rgba(125, 211, 252, 0.18);
+  border-radius: 15px;
+  color: #dbeafe;
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.14), rgba(15, 23, 42, 0.38));
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.monthlyLimitSummaryTopline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #f0f9ff;
+}
+
+.monthlyLimitSummaryTopline span {
+  color: #7dd3fc;
+  font-weight: 800;
+}
+
+.monthlyLimitSummary .isOverLimit {
+  color: #fda4af;
+}
+
 .monthlyLimitError {
   color: #fda4af;
   font-size: 13px;

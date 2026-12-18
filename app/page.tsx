@@ -2371,12 +2371,18 @@ export default function Home() {
           Number.isFinite(item.amount) &&
           item.category !== "Kredi Kartı Ödemesi" &&
           item.date.slice(0, 7) === currentSpendMonth
-            ? total + item.amount
+            ? total + getPartialPaymentState(item).totalAmount
             : total,
         0,
       ),
     [currentSpendMonth, transactions],
   );
+  const monthlyLimitDraftAmount = parseAmountInput(monthlyLimitDraft);
+  const monthlyLimitDraftIsValid =
+    Number.isFinite(monthlyLimitDraftAmount) && monthlyLimitDraftAmount > 0;
+  const monthlyLimitDraftProgress = monthlyLimitDraftIsValid
+    ? (monthlyExpenseTotal / monthlyLimitDraftAmount) * 100
+    : 0;
   const reminderDates = useMemo(() => {
     const todayKey = todayInputValue();
     const today = parseLocalDateKey(todayKey);
@@ -6280,6 +6286,31 @@ export default function Home() {
                   placeholder="Örn. 25.000"
                   disabled={monthlyLimitSaving}
                 />
+              </div>
+              <div className="monthlyLimitSummary" aria-live="polite">
+                <div className="monthlyLimitSummaryTopline">
+                  <strong>Bu Ayın Özeti</strong>
+                  {monthlyLimitDraftIsValid && (
+                    <span>{privacyMode ? "••%" : formatPercent(monthlyLimitDraftProgress)}</span>
+                  )}
+                </div>
+                {monthlyLimitDraftIsValid ? (
+                  <>
+                    <p>
+                      Harcanan: {formatMoney(monthlyExpenseTotal, privacyMode)} /{" "}
+                      {formatMoney(monthlyLimitDraftAmount, privacyMode)}
+                    </p>
+                    <strong className={monthlyExpenseTotal > monthlyLimitDraftAmount ? "isOverLimit" : ""}>
+                      {monthlyExpenseTotal > monthlyLimitDraftAmount
+                        ? `Aşım: ${formatMoney(monthlyExpenseTotal - monthlyLimitDraftAmount, privacyMode)}`
+                        : `Kalan: ${formatMoney(monthlyLimitDraftAmount - monthlyExpenseTotal, privacyMode)}`}
+                    </strong>
+                  </>
+                ) : (
+                  <p>
+                    Harcanan: {formatMoney(monthlyExpenseTotal, privacyMode)} · Kalan tutarı görmek için geçerli bir limit gir.
+                  </p>
+                )}
               </div>
               {monthlyLimitError && (
                 <p className="monthlyLimitError" role="alert">
