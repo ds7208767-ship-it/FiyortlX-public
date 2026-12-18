@@ -451,6 +451,17 @@ function formatMoney(value: number, hidden = false) {
   }).format(Number.isFinite(value) ? value : 0);
 }
 
+function formatExactMoney(value: number, hidden = false) {
+  if (hidden) return MASKED_MONEY;
+  const safeValue = Number.isFinite(value) ? value : 0;
+  return new Intl.NumberFormat("tr-TR", {
+    style: "currency",
+    currency: "TRY",
+    minimumFractionDigits: Number.isInteger(safeValue) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(safeValue);
+}
+
 function formatCompactBadgeAmount(value: number) {
   if (!Number.isFinite(value)) return "₺0";
   if (value < 1000) return `₺${Math.round(value).toLocaleString("tr-TR")}`;
@@ -861,6 +872,7 @@ export default function Home() {
   const [savingsGoalInitial, setSavingsGoalInitial] = useState("");
   const [goalContributionId, setGoalContributionId] = useState<string | null>(null);
   const [goalContributionDraft, setGoalContributionDraft] = useState("");
+  const [expandedSavingsGoalId, setExpandedSavingsGoalId] = useState<string | null>(null);
   const [savingGoal, setSavingGoal] = useState(false);
   const [deletingGoal, setDeletingGoal] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
@@ -943,6 +955,7 @@ export default function Home() {
   const [editType, setEditType] = useState<TransactionType>("expense");
   const [partialPaymentId, setPartialPaymentId] = useState<string | null>(null);
   const [partialPaymentAmount, setPartialPaymentAmount] = useState("");
+  const [partialPaymentOverageConfirmed, setPartialPaymentOverageConfirmed] = useState(false);
   const [editTransferSource, setEditTransferSource] = useState<AccountKey>("bank");
   const [editTransferTarget, setEditTransferTarget] = useState<AccountKey>("cash");
   const [editCategory, setEditCategory] = useState(expenseCategories[0]);
@@ -3648,6 +3661,7 @@ export default function Home() {
     if (!isXL) {
       setPartialPaymentId(null);
       setPartialPaymentAmount("");
+      setPartialPaymentOverageConfirmed(false);
       openXLUpgrade();
       return;
     }
@@ -3661,19 +3675,27 @@ export default function Home() {
       transaction.type !== "expense" ||
       transaction.isConfirmed ||
       !Number.isFinite(amount) ||
-      amount <= 0 ||
-      amount > state.remainingAmount
+      amount <= 0
     ) {
-      showToast("Lütfen kalan tutara eşit veya daha küçük geçerli bir tutar gir.");
+      showToast("Lütfen 0'dan büyük geçerli bir tutar gir.");
+      return;
+    }
+
+    const overageAmount = Math.max(0, amount - state.remainingAmount);
+    if (overageAmount > 0 && !partialPaymentOverageConfirmed) {
+      setPartialPaymentOverageConfirmed(true);
       return;
     }
 
     const isFullPayment = amount >= state.remainingAmount;
-    const paidAmount = isFullPayment ? state.totalAmount : state.paidAmount + amount;
+    const totalAmount = overageAmount > 0
+      ? state.paidAmount + amount
+      : state.totalAmount;
+    const paidAmount = isFullPayment ? totalAmount : state.paidAmount + amount;
     const remainingAmount = isFullPayment ? 0 : Math.max(0, state.remainingAmount - amount);
     const updatedNote = encodePartialPaymentNote(
       transaction.note,
-      state.totalAmount,
+      totalAmount,
       paidAmount,
       remainingAmount,
     );
@@ -3682,7 +3704,7 @@ export default function Home() {
       const { error } = await supabase
         .from("transactions")
         .update({
-          amount: state.totalAmount,
+          amount: totalAmount,
           is_confirmed: true,
           note: updatedNote,
         })
@@ -3698,9 +3720,9 @@ export default function Home() {
           item.id === transaction.id
             ? {
                 ...item,
-                amount: state.totalAmount,
+                amount: totalAmount,
                 isConfirmed: true,
-                totalAmount: state.totalAmount,
+                totalAmount,
                 paidAmount,
                 remainingAmount: 0,
                 note: transaction.note,
@@ -3744,6 +3766,7 @@ export default function Home() {
 
     setPartialPaymentId(null);
     setPartialPaymentAmount("");
+    setPartialPaymentOverageConfirmed(false);
   }
 
   async function undoTransaction(transactionId: string) {
@@ -4285,6 +4308,7 @@ export default function Home() {
                       goal.targetAmount > 0
                         ? Math.min(100, Math.max(0, (goal.currentAmount / goal.targetAmount) * 100))
                         : 0;
+                    const progressDetailsOpen = expandedSavingsGoalId === goal.id;
                     return (
                       <article className="savingsGoalItem" key={goal.id}>
                         <div className="savingsGoalTop">
@@ -4299,19 +4323,36 @@ export default function Home() {
                             {privacyMode ? "••%" : formatPercent(progress)}
                           </strong>
                         </div>
-                        <div
-                          className="savingsGoalProgressTrack"
-                          role="progressbar"
-                          aria-label={`${goal.title} hedef ilerlemesi`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={Math.round(progress)}
+                        <button
+                          className="savingsGoalProgressButton"
+                          type="button"
+                          aria-label={`${goal.title} hedef ilerlemesi ${privacyMode ? "••%" : formatPercent(progress)}. Tutar ayrıntılarını ${progressDetailsOpen ? "gizle" : "göster"}.`}
+                          aria-expanded={progressDetailsOpen}
+                          onClick={() =>
+                            setExpandedSavingsGoalId(progressDetailsOpen ? null : goal.id)
+                          }
                         >
-                          <div
-                            className="savingsGoalProgressFill"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
+                          <span
+                            className="savingsGoalProgressTrack"
+                            role="progressbar"
+                            aria-label={`${goal.title} hedef ilerlemesi`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round(progress)}
+                          >
+                            <span
+                              className="savingsGoalProgressFill"
+                              style={{ width: `${progress}%` }}
+                            />
+                          </span>
+                        </button>
+                        {progressDetailsOpen && (
+                          <p className="savingsGoalProgressDetails" aria-live="polite">
+                            {privacyMode ? "••%" : formatPercent(progress)} · {formatMoney(goal.currentAmount, privacyMode)} /{" "}
+                            {formatMoney(goal.targetAmount, privacyMode)} · Kalan:{" "}
+                            {formatMoney(Math.max(0, goal.targetAmount - goal.currentAmount), privacyMode)}
+                          </p>
+                        )}
 
                         {goalContributionId === goal.id ? (
                           <form
@@ -4903,6 +4944,7 @@ export default function Home() {
                                           }
                                           setPartialPaymentId(item.id);
                                           setPartialPaymentAmount("");
+                                          setPartialPaymentOverageConfirmed(false);
                                         }}
                                       >
                                         Birazını ödedim
@@ -5965,23 +6007,45 @@ export default function Home() {
                 step="0.01"
                 autoFocus
                 value={partialPaymentAmount}
-                onChange={(event) => setPartialPaymentAmount(event.target.value)}
+                onChange={(event) => {
+                  setPartialPaymentAmount(event.target.value);
+                  setPartialPaymentOverageConfirmed(false);
+                }}
                 placeholder="150"
               />
             </label>
+            {partialPaymentOverageConfirmed && (() => {
+              const transaction = transactions.find((item) => item.id === partialPaymentId);
+              if (!transaction) return null;
+              const state = getPartialPaymentState(transaction);
+              const amount = parseAmountInput(partialPaymentAmount);
+              const overageAmount = amount - state.remainingAmount;
+              if (!Number.isFinite(overageAmount) || overageAmount <= 0) return null;
+              return (
+                <p className="partialPaymentOverageWarning" role="alert">
+                  Girilen tutar bekleyen tutarı {formatExactMoney(overageAmount, privacyMode)} aşıyor.
+                  Onaylarsan {formatExactMoney(state.paidAmount + amount, privacyMode)} toplam ödeme olarak kaydedilecek.
+                </p>
+              );
+            })()}
             <div className="deleteConfirmActions">
               <button
                 className="btn secondary"
                 type="button"
                 onClick={() => {
+                  if (partialPaymentOverageConfirmed) {
+                    setPartialPaymentOverageConfirmed(false);
+                    return;
+                  }
                   setPartialPaymentId(null);
                   setPartialPaymentAmount("");
+                  setPartialPaymentOverageConfirmed(false);
                 }}
               >
-                İptal
+                {partialPaymentOverageConfirmed ? "Tutarı Düzenle" : "İptal"}
               </button>
               <button className="btn success" type="button" onClick={() => void submitPartialPayment()}>
-                Onayla
+                {partialPaymentOverageConfirmed ? "Aşımı Onayla ve Kaydet" : "Onayla"}
               </button>
             </div>
           </section>
@@ -6480,8 +6544,10 @@ function MonthlyLimitBar({
   privacyMode: boolean;
   onOpen: () => void;
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const safeSpent = Number.isFinite(spent) ? Math.max(spent, 0) : 0;
   const ratio = limit > 0 ? (safeSpent / limit) * 100 : 0;
+  const remaining = Math.max(0, limit - safeSpent);
   const tier =
     ratio >= 95 ? "frozen" : ratio >= 75 ? "freezing" : ratio >= 50 ? "deep" : "water";
 
@@ -6505,20 +6571,33 @@ function MonthlyLimitBar({
         </div>
       </div>
 
-      <div
-        className="monthlyLimitTrack"
-        role="progressbar"
-        aria-label={`Aylık harcama limiti: ${formatMoney(safeSpent, privacyMode)} / ${formatMoney(limit, privacyMode)}`}
-        title={`${formatMoney(safeSpent, privacyMode)} / ${formatMoney(limit, privacyMode)}`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.min(100, Math.round(ratio))}
+      <button
+        className="monthlyLimitProgressButton"
+        type="button"
+        aria-label={`Aylık limit ilerlemesi. Tutar ayrıntılarını ${detailsOpen ? "gizle" : "göster"}.`}
+        aria-expanded={detailsOpen}
+        onClick={() => setDetailsOpen((open) => !open)}
       >
-        <div
-          className={`monthlyLimitFill tier-${tier}`}
-          style={{ width: `${Math.min(100, Math.max(0, ratio))}%` }}
-        />
-      </div>
+        <span
+          className="monthlyLimitTrack"
+          role="progressbar"
+          aria-label={`Aylık harcama limiti: ${formatMoney(safeSpent, privacyMode)} / ${formatMoney(limit, privacyMode)}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.min(100, Math.round(ratio))}
+        >
+          <span
+            className={`monthlyLimitFill tier-${tier}`}
+            style={{ width: `${Math.min(100, Math.max(0, ratio))}%` }}
+          />
+        </span>
+      </button>
+      {detailsOpen && (
+        <p className="monthlyLimitProgressDetails" aria-live="polite">
+          {formatMoney(safeSpent, privacyMode)} / {formatMoney(limit, privacyMode)} · Kalan:{" "}
+          {formatMoney(remaining, privacyMode)}
+        </p>
+      )}
     </div>
   );
 }

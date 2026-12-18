@@ -2396,6 +2396,18 @@ body {
   font-weight: 800;
 }
 
+.partialPaymentOverageWarning {
+  margin: 10px 0 4px;
+  padding: 11px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 12px;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.2);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
 .partialPaymentNote {
   margin: 3px 0 0;
   color: var(--muted);
@@ -3177,7 +3189,24 @@ button:disabled {
   opacity: 0.95;
 }
 
+.monthlyLimitProgressButton {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.monthlyLimitProgressButton:focus-visible,
+.savingsGoalProgressButton:focus-visible {
+  outline: 2px solid rgba(125, 211, 252, 0.75);
+  outline-offset: 3px;
+}
+
 .monthlyLimitTrack {
+  display: block;
   position: relative;
   width: 100%;
   height: 24px;
@@ -3187,7 +3216,17 @@ button:disabled {
   background: rgba(2, 6, 23, 0.7);
 }
 
+.monthlyLimitProgressDetails,
+.savingsGoalProgressDetails {
+  margin: 7px 0 0;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
 .monthlyLimitFill {
+  display: block;
   min-width: 0;
   height: 100%;
   border-radius: 8px;
@@ -4147,7 +4186,19 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.savingsGoalProgressButton {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
 .savingsGoalProgressTrack {
+  display: block;
   height: 7px;
   overflow: hidden;
   border-radius: 999px;
